@@ -86,6 +86,95 @@ const COLORS = {
   green: '#2ecc71', red: '#e74c3c',
 };
 
+// ────────────────────────── AUDIO SYSTEM ──────────────────────────
+const AudioSys = {
+  ctx: null, bgmOsc: null, bgmGain: null, enabled: false,
+  init() {
+    if (this.ctx) return;
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  },
+  toggle(state) {
+    this.enabled = state;
+    if (state) {
+      this.init();
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      this.playBGM();
+    } else {
+      this.stopBGM();
+    }
+  },
+  playBGM() {
+    if (!this.enabled || this.bgmOsc) return;
+    this.bgmOsc = this.ctx.createOscillator();
+    this.bgmGain = this.ctx.createGain();
+    this.bgmOsc.type = 'sine';
+    this.bgmOsc.frequency.setValueAtTime(110, this.ctx.currentTime); // Low A
+    this.bgmOsc.connect(this.bgmGain);
+    this.bgmGain.connect(this.ctx.destination);
+    this.bgmGain.gain.setValueAtTime(0, this.ctx.currentTime);
+    this.bgmGain.gain.linearRampToValueAtTime(0.05, this.ctx.currentTime + 2);
+    this.bgmOsc.start();
+    
+    // Slow LFO for ambient feel
+    const lfo = this.ctx.createOscillator();
+    lfo.frequency.value = 0.1;
+    const lfoGain = this.ctx.createGain();
+    lfoGain.gain.value = 10;
+    lfo.connect(lfoGain);
+    lfoGain.connect(this.bgmOsc.frequency);
+    lfo.start();
+  },
+  stopBGM() {
+    if (this.bgmGain) {
+      this.bgmGain.gain.linearRampToValueAtTime(0, this.ctx.currentTime + 1);
+      setTimeout(() => { if (this.bgmOsc) { this.bgmOsc.stop(); this.bgmOsc.disconnect(); this.bgmOsc = null; } }, 1000);
+    }
+  },
+  playHit(vol = 1) {
+    if (!this.enabled || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(800 + Math.random()*200, t);
+    osc.frequency.exponentialRampToValueAtTime(100, t + 0.1);
+    gain.gain.setValueAtTime(0.3 * vol, t);
+    gain.gain.exponentialRampToValueAtTime(0.01, t + 0.1);
+    osc.connect(gain); gain.connect(this.ctx.destination);
+    osc.start(t); osc.stop(t + 0.1);
+  },
+  playPocket() {
+    if (!this.enabled || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(600, t);
+    osc.frequency.linearRampToValueAtTime(200, t + 0.3);
+    gain.gain.setValueAtTime(0.4, t);
+    gain.gain.linearRampToValueAtTime(0, t + 0.3);
+    osc.connect(gain); gain.connect(this.ctx.destination);
+    osc.start(t); osc.stop(t + 0.3);
+  },
+  playWin() {
+    if (!this.enabled || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(440, t); // A4
+    osc.frequency.setValueAtTime(554, t + 0.2); // C#5
+    osc.frequency.setValueAtTime(659, t + 0.4); // E5
+    osc.frequency.setValueAtTime(880, t + 0.6); // A5
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(0.2, t + 0.1);
+    gain.gain.setValueAtTime(0.2, t + 0.8);
+    gain.gain.linearRampToValueAtTime(0, t + 1.2);
+    osc.connect(gain); gain.connect(this.ctx.destination);
+    osc.start(t); osc.stop(t + 1.2);
+  }
+};
+
 // ────────────────────────── HELPERS ──────────────────────────
 function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -134,21 +223,26 @@ function resolveCircleCollision(a, b) {
   a.vy -= impulse * massB * ny;
   b.vx += impulse * massA * nx;
   b.vy += impulse * massA * ny;
+  
+  if (dvn > 1) AudioSys.playHit(Math.min(dvn / 15, 1));
   return true;
 }
 
 function wallBounce(c, minX, minY, maxX, maxY) {
-  if (c.x - c.r < minX) { c.x = minX + c.r; c.vx = Math.abs(c.vx) * RESTITUTION; }
-  if (c.x + c.r > maxX) { c.x = maxX - c.r; c.vx = -Math.abs(c.vx) * RESTITUTION; }
-  if (c.y - c.r < minY) { c.y = minY + c.r; c.vy = Math.abs(c.vy) * RESTITUTION; }
-  if (c.y + c.r > maxY) { c.y = maxY - c.r; c.vy = -Math.abs(c.vy) * RESTITUTION; }
+  let hit = false;
+  let vel = Math.hypot(c.vx, c.vy);
+  if (c.x - c.r < minX) { c.x = minX + c.r; c.vx = Math.abs(c.vx) * RESTITUTION; hit = true; }
+  if (c.x + c.r > maxX) { c.x = maxX - c.r; c.vx = -Math.abs(c.vx) * RESTITUTION; hit = true; }
+  if (c.y - c.r < minY) { c.y = minY + c.r; c.vy = Math.abs(c.vy) * RESTITUTION; hit = true; }
+  if (c.y + c.r > maxY) { c.y = maxY - c.r; c.vy = -Math.abs(c.vy) * RESTITUTION; hit = true; }
+  if (hit && vel > 1) AudioSys.playHit(Math.min(vel / 15, 1) * 0.5);
 }
 
 function checkPocket(c) {
   for (const p of POCKETS) {
-    if (dist(c, p) < POCKET_R + c.r * 0.4) return true;
+    if (dist(c, p) < POCKET_R + c.r * 0.4) return p; // Return pocket object
   }
-  return false;
+  return null;
 }
 
 // ────────────────────────── BOT AI ──────────────────────────
@@ -164,8 +258,8 @@ function botShoot(coins, striker, difficulty, botColor) {
   if (difficulty === 'easy') {
     const nearest = targets.reduce((a, b) => dist(striker, a) < dist(striker, b) ? a : b);
     const baseAngle = Math.atan2(nearest.y - striker.y, nearest.x - striker.x);
-    const jitter = ((Math.random() - 0.5) * 2) * (40 * Math.PI / 180);
-    return { angle: baseAngle + jitter, power: MAX_POWER * (0.3 + Math.random() * 0.4) };
+    const jitter = ((Math.random() - 0.5) * 2) * (20 * Math.PI / 180); // 20deg jitter
+    return { angle: baseAngle + jitter, power: MAX_POWER * (0.4 + Math.random() * 0.3) };
   }
 
   if (difficulty === 'medium') {
@@ -175,14 +269,15 @@ function botShoot(coins, striker, difficulty, botColor) {
     const hitX = nearest.x - Math.cos(coinToPocket) * (COIN_R + STRIKER_R);
     const hitY = nearest.y - Math.sin(coinToPocket) * (COIN_R + STRIKER_R);
     const angle = Math.atan2(hitY - striker.y, hitX - striker.x);
-    const jitter = ((Math.random() - 0.5) * 2) * (10 * Math.PI / 180);
-    return { angle: angle + jitter, power: MAX_POWER * (0.5 + Math.random() * 0.25) };
+    const jitter = ((Math.random() - 0.5) * 2) * (5 * Math.PI / 180); // 5deg jitter
+    return { angle: angle + jitter, power: MAX_POWER * (0.5 + Math.random() * 0.3) };
   }
 
   // Hard
   let bestScore = -Infinity, bestAngle = 0, bestPower = MAX_POWER * 0.7;
   const queenAvail = active.find(c => c.type === 'queen');
-  const priorityTargets = queenAvail ? [queenAvail, ...targets.filter(c => c.type !== 'queen')] : targets;
+  // If queen is on board and bot has own coins, prioritize queen heavily
+  const priorityTargets = (queenAvail && own.some(c=>c.type===botColor)) ? [queenAvail, ...targets.filter(c => c.type !== 'queen')] : targets;
 
   for (const coin of priorityTargets) {
     for (const pocket of POCKETS) {
@@ -194,7 +289,7 @@ function botShoot(coins, striker, difficulty, botColor) {
       const ctpDist = dist(coin, pocket);
 
       let score = 1000 - ctpDist - distToHit * 0.5;
-      if (coin.type === 'queen') score += 200;
+      if (coin.type === 'queen') score += 500; // High priority
 
       let blocked = false;
       for (const other of active) {
@@ -209,16 +304,16 @@ function botShoot(coins, striker, difficulty, botColor) {
         if (proj < 0 || proj > len) continue;
         if (Math.abs(ox * nny - oy * nnx) < COIN_R + STRIKER_R + 2) { blocked = true; break; }
       }
-      if (blocked) score -= 500;
+      if (blocked) score -= 2000;
 
       if (score > bestScore) {
         bestScore = score;
         bestAngle = angle;
-        bestPower = MAX_POWER * clamp(distToHit / 25, 0.5, 0.85);
+        bestPower = MAX_POWER * clamp(distToHit / 25, 0.55, 0.9);
       }
     }
   }
-  const jitter = ((Math.random() - 0.5) * 2) * (3 * Math.PI / 180);
+  const jitter = ((Math.random() - 0.5) * 2) * (1 * Math.PI / 180); // 1deg jitter
   return { angle: bestAngle + jitter, power: bestPower };
 }
 
@@ -305,22 +400,22 @@ function drawBoard(ctx, scale) {
 }
 
 function drawCoin(ctx, c, scale) {
-  if (c.pocketed) return;
-  const s = scale;
+  if (c.pocketed && c.scale === 0) return;
+  const s = scale * (c.scale !== undefined ? c.scale : 1);
   const cols = { black: { f: COLORS.black, s: '#444', i: '#333' }, white: { f: COLORS.white, s: '#bbb', i: '#ddd' }, queen: { f: COLORS.queen, s: '#881100', i: '#ff4422' } };
   const col = cols[c.type] || cols.black;
 
-  ctx.beginPath(); ctx.arc((c.x + 2) * s, (c.y + 2) * s, c.r * s, 0, Math.PI * 2);
+  ctx.beginPath(); ctx.arc((c.x + 2) * scale, (c.y + 2) * scale, c.r * s, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fill();
 
-  ctx.beginPath(); ctx.arc(c.x * s, c.y * s, c.r * s, 0, Math.PI * 2);
+  ctx.beginPath(); ctx.arc(c.x * scale, c.y * scale, c.r * s, 0, Math.PI * 2);
   ctx.fillStyle = col.f; ctx.fill();
   ctx.strokeStyle = col.s; ctx.lineWidth = 1.5 * s; ctx.stroke();
 
-  ctx.beginPath(); ctx.arc(c.x * s, c.y * s, c.r * 0.6 * s, 0, Math.PI * 2);
+  ctx.beginPath(); ctx.arc(c.x * scale, c.y * scale, c.r * 0.6 * s, 0, Math.PI * 2);
   ctx.strokeStyle = col.i; ctx.lineWidth = 1 * s; ctx.stroke();
 
-  ctx.beginPath(); ctx.arc((c.x - c.r * 0.25) * s, (c.y - c.r * 0.25) * s, c.r * 0.3 * s, 0, Math.PI * 2);
+  ctx.beginPath(); ctx.arc((c.x - c.r * 0.25) * scale, (c.y - c.r * 0.25) * scale, c.r * 0.3 * s, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(255,255,255,0.2)'; ctx.fill();
 }
 
@@ -367,6 +462,7 @@ function CarromBoard() {
   const [mode, setMode]             = useState('2p');
   const [difficulty, setDifficulty] = useState('medium');
   const [winner, setWinner]         = useState(null);
+  const [audioEnabled, setAudioEnabled] = useState(false);
 
   const gameRef      = useRef(null);
   const canvasRef    = useRef(null);
@@ -383,6 +479,19 @@ function CarromBoard() {
     const maxBoard = mobile ? w - 16 : Math.min(600, w - 380, h - 160);
     setCanvasSize(Math.max(280, maxBoard));
   }, []);
+
+  // ── Audio ──
+  useEffect(() => { AudioSys.toggle(audioEnabled); }, [audioEnabled]);
+  const toggleAudio = useCallback(() => setAudioEnabled(prev => !prev), []);
+  const audioBtn = (
+    <button onClick={toggleAudio} style={{ position:'absolute', top:20, right:20, background:'rgba(255,255,255,0.05)', border:'1px solid #333', borderRadius:'50%', width:44, height:44, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', zIndex:100, transition:'all 0.2s' }} onMouseEnter={e=>e.target.style.background='rgba(255,255,255,0.1)'} onMouseLeave={e=>e.target.style.background='rgba(255,255,255,0.05)'}>
+      {audioEnabled ? (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFD700" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ pointerEvents: 'none' }}><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
+      ) : (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#666" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ pointerEvents: 'none' }}><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
+      )}
+    </button>
+  );
 
   useEffect(() => { updateSize(); window.addEventListener('resize', updateSize); return () => window.removeEventListener('resize', updateSize); }, [updateSize]);
 
@@ -419,18 +528,24 @@ function CarromBoard() {
   }, [getStrikerY]);
 
   const checkWin = useCallback(g => {
-    const p1 = g.coins.filter(c => c.type === g.p1Color && c.pocketed).length;
-    const p2 = g.coins.filter(c => c.type === g.p2Color && c.pocketed).length;
-    const qc = g.queenCoveredBy > 0;
-    if (p1 === 9 && qc) return 1;
-    if (p2 === 9 && qc) return 2;
+    if (g.scores[1] >= 160) { AudioSys.playWin(); return 1; }
+    if (g.scores[2] >= 160) { AudioSys.playWin(); return 2; }
+    
+    // Auto-reset board if all coins (except queen) are cleared but no one reached 160
+    const remaining = g.coins.filter(c => !c.pocketed && c.type !== 'queen').length;
+    if (remaining === 0) {
+      const newCoins = createStartingCoins();
+      g.coins = newCoins;
+      g.queenCoveredBy = 0;
+      g.message = 'Board cleared! Reracking...';
+    }
     return 0;
   }, []);
 
   const returnCoinToBoard = useCallback((g, coinType) => {
     const coin = g.coins.find(c => c.type === coinType && c.pocketed);
     if (!coin) return;
-    coin.pocketed = false; coin.vx = 0; coin.vy = 0;
+    coin.pocketed = false; coin.scale = 1; coin.vx = 0; coin.vy = 0;
     let placed = false;
     for (let r = 0; r < 100 && !placed; r += COIN_R) {
       for (let a = 0; a < Math.PI * 2; a += Math.PI / 6) {
@@ -453,15 +568,15 @@ function CarromBoard() {
 
     // Striker foul
     if (g.strikerPocketed) {
-      g.message = 'Foul! Striker pocketed. Turn passes.';
+      g.message = 'Foul! Striker pocketed. +10 to opponent.';
       const opp = cp === 1 ? 2 : 1;
-      g.scores[opp] += 1;
+      g.scores[opp] += 10;
       if (ownPocketed.length > 0) returnCoinToBoard(g, ownColor);
       // If queen was pocketed this turn AND striker also pocketed, return queen
       if (queenPocketedThisTurn) {
         const queen = g.coins.find(c => c.type === 'queen');
         if (queen && queen.pocketed) {
-          queen.pocketed = false; queen.x = CENTER_X; queen.y = CENTER_Y; queen.vx = 0; queen.vy = 0;
+          queen.pocketed = false; queen.scale = 1; queen.x = CENTER_X; queen.y = CENTER_Y; queen.vx = 0; queen.vy = 0;
         }
       }
       g.strikerPocketed = false;
@@ -475,12 +590,12 @@ function CarromBoard() {
     if (queenPocketedThisTurn) {
       if (ownPocketed.length > 0) {
         g.queenCoveredBy = cp;
-        g.scores[cp] += 3;
-        g.message = 'Queen covered! +3 points.';
+        g.scores[cp] += 50;
+        g.message = 'Queen covered! +50 points.';
       } else {
         const queen = g.coins.find(c => c.type === 'queen');
         if (queen && queen.pocketed) {
-          queen.pocketed = false; queen.vx = 0; queen.vy = 0;
+          queen.pocketed = false; queen.scale = 1; queen.vx = 0; queen.vy = 0;
           queen.x = CENTER_X; queen.y = CENTER_Y;
           // Find open spot if center blocked
           const isBlocked = () => g.coins.some(c => !c.pocketed && c !== queen && dist(c, queen) < c.r + queen.r + 2);
@@ -500,7 +615,11 @@ function CarromBoard() {
     }
 
     // Score
-    g.scores[cp] += ownPocketed.length;
+    let turnScore = 0;
+    for (const p of ownPocketed) {
+      turnScore += (p.type === 'white') ? 20 : 10;
+    }
+    g.scores[cp] += turnScore;
 
     // Continue or switch
     if (ownPocketed.length > 0 || (queenPocketedThisTurn && g.queenCoveredBy === cp)) {
@@ -524,35 +643,68 @@ function CarromBoard() {
     const g = gameRef.current;
     if (!g || g.phase !== 'moving') return;
 
-    const allPieces = [...g.coins.filter(c => !c.pocketed), g.striker.active ? g.striker : null].filter(Boolean);
+    const allPieces = [...g.coins.filter(c => !c.pocketed || c.scale > 0), g.striker.active ? g.striker : null].filter(Boolean);
     const wMin = BORDER + 2, wMax = BOARD_LOGICAL - BORDER - 2;
+    const SUBSTEPS = 4;
 
-    for (const p of allPieces) {
-      p.x += p.vx; p.y += p.vy;
-      p.vx *= FRICTION; p.vy *= FRICTION;
-      if (Math.abs(p.vx) < MIN_VEL && Math.abs(p.vy) < MIN_VEL) { p.vx = 0; p.vy = 0; }
+    for (let step = 0; step < SUBSTEPS; step++) {
+      for (const p of allPieces) {
+        if (p.pocketed) {
+          // Pocket shrinking animation
+          p.scale = (p.scale || 1) - 0.05 / SUBSTEPS;
+          if (p.scale < 0) p.scale = 0;
+          // Suck into pocket center
+          const pt = checkPocket(p);
+          if (pt) {
+            p.x += (pt.x - p.x) * 0.1;
+            p.y += (pt.y - p.y) * 0.1;
+          }
+          continue;
+        }
+
+        p.x += p.vx / SUBSTEPS; 
+        p.y += p.vy / SUBSTEPS;
+        
+        // Friction applies once per full frame, so split it
+        const frictionStep = Math.pow(FRICTION, 1 / SUBSTEPS);
+        p.vx *= frictionStep; 
+        p.vy *= frictionStep;
+        if (Math.abs(p.vx) < MIN_VEL && Math.abs(p.vy) < MIN_VEL) { p.vx = 0; p.vy = 0; }
+      }
+
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < allPieces.length; i++) {
+          if (allPieces[i].pocketed) continue;
+          for (let j = i + 1; j < allPieces.length; j++) {
+            if (allPieces[j].pocketed) continue;
+            resolveCircleCollision(allPieces[i], allPieces[j]);
+          }
+        }
+      }
+
+      for (const p of allPieces) {
+        if (!p.pocketed) wallBounce(p, wMin, wMin, wMax, wMax);
+      }
     }
 
-    for (let pass = 0; pass < 3; pass++) {
-      for (let i = 0; i < allPieces.length; i++) {
-        for (let j = i + 1; j < allPieces.length; j++) {
-          resolveCircleCollision(allPieces[i], allPieces[j]);
+    for (const c of g.coins) {
+      if (c.pocketed && c.scale === 0) continue;
+      if (!c.pocketed) {
+        const pocket = checkPocket(c);
+        if (pocket) {
+          c.pocketed = true; c.scale = 1; c.vx = 0; c.vy = 0; 
+          g.lastPocketed.push(c);
+          AudioSys.playPocket();
         }
       }
     }
 
-    for (const p of allPieces) wallBounce(p, wMin, wMin, wMax, wMax);
-
-    for (const c of g.coins) {
-      if (c.pocketed) continue;
-      if (checkPocket(c)) { c.pocketed = true; c.vx = 0; c.vy = 0; g.lastPocketed.push(c); }
-    }
-
     if (g.striker.active && checkPocket(g.striker)) {
       g.strikerPocketed = true; g.striker.active = false; g.striker.vx = 0; g.striker.vy = 0;
+      AudioSys.playPocket();
     }
 
-    const moving = allPieces.some(p => Math.abs(p.vx) > MIN_VEL || Math.abs(p.vy) > MIN_VEL);
+    const moving = allPieces.some(p => (!p.pocketed && (Math.abs(p.vx) > MIN_VEL || Math.abs(p.vy) > MIN_VEL)) || (p.pocketed && p.scale > 0));
     if (!moving) { g.phase = 'resolved'; processTurnEnd(g); }
   }, [processTurnEnd]);
 
@@ -715,6 +867,7 @@ function CarromBoard() {
   if (screen === 'menu') {
     return (
       <div style={{ display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',minHeight:'100dvh',width:'100%',padding:20,background:'linear-gradient(145deg,#0a0a0a 0%,#1a1200 50%,#0a0a0a 100%)' }}>
+        {audioBtn}
         <div style={{ width:80,height:4,borderRadius:2,background:'linear-gradient(90deg,transparent,#FFD700,transparent)',marginBottom:32 }} />
         <h1 id="game-title" style={{ fontSize:isMobile?36:52,fontWeight:800,letterSpacing:-1,background:'linear-gradient(135deg,#FFD700,#FFA500,#FFD700)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',textAlign:'center',marginBottom:8 }}>CARROM</h1>
         <p style={{ fontSize:isMobile?14:18,color:COLORS.textDim,letterSpacing:6,textTransform:'uppercase',marginBottom:48,fontWeight:400 }}>Board Game</p>
@@ -803,6 +956,7 @@ function CarromBoard() {
     const wColor = winner === 1 ? '#FFD700' : (mode === 'bot' ? '#e74c3c' : '#4FC3F7');
     return (
       <div style={{ display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',minHeight:'100dvh',width:'100%',padding:20,background:'linear-gradient(145deg,#0a0a0a 0%,#1a1200 50%,#0a0a0a 100%)' }}>
+        {audioBtn}
         <div style={{ marginBottom:16,animation:'bounce 0.6s ease',color:'#FFD700' }}>
           <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
@@ -877,6 +1031,7 @@ function CarromBoard() {
 
   return (
     <div ref={containerRef} style={{ display:'flex',flexDirection:isMobile?'column':'row',alignItems:isMobile?'center':'flex-start',justifyContent:'center',gap:isMobile?8:24,padding:isMobile?'8px':'24px',minHeight:'100dvh',width:'100%',background:'linear-gradient(180deg,#0a0a0a,#111,#0a0a0a)' }}>
+      {audioBtn}
       <div style={{ display:'flex',flexDirection:'column',alignItems:'center' }}>
         <div id="message-bar" style={{ padding:'8px 20px',borderRadius:10,marginBottom:8,background:'rgba(255,255,255,0.05)',border:'1px solid #2a2a2a',fontSize:13,color:'#ccc',fontWeight:600,textAlign:'center',maxWidth:canvasSize,width:'100%',minHeight:36,display:'flex',alignItems:'center',justifyContent:'center' }}>
           {message}
